@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#23401f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Forstkarte Tennenlohe</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+html,body,#map{margin:0;height:100%;font:15px/1.35 system-ui,sans-serif}
+#map{background:#e6e4dc}
+.box{position:fixed;z-index:1000;background:#fff;border-radius:12px;box-shadow:0 2px 10px #0005}
+#top{left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));padding:10px 12px}
+#warn{display:none;margin-top:6px;background:#b00000;color:#fff;border-radius:8px;padding:8px;font-weight:700}
+#btns{right:10px;bottom:calc(48px + env(safe-area-inset-bottom));display:flex;flex-direction:column;background:none;box-shadow:none;gap:8px}
+button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:#fff;color:#111;box-shadow:0 1px 6px #0005}
+button.on{background:#1565c0;color:#fff}
+#panel{left:0;right:0;bottom:0;max-height:70%;display:none;flex-direction:column;border-radius:14px 14px 0 0}
+#panel header{display:flex;gap:8px;padding:10px}
+#q{flex:1;font:inherit;padding:9px;border:1px solid #bbb;border-radius:8px}
+#list{overflow:auto;padding-bottom:env(safe-area-inset-bottom)}
+.row{display:flex;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid #eee}
+.row div{flex:1}.row small{color:#666;display:block}
+.row input{width:22px;height:22px}
+.dot{width:30px;height:30px;border-radius:50%;color:#fff;font:700 12px/30px system-ui;text-align:center;border:2px solid #fff;box-shadow:0 0 3px #000}
+.mil{background:#c80000}.u{background:#d76e00}.v{background:#7800aa}.o{background:#145a28}.p{background:#1446be}
+.leaflet-popup-content button{background:#1565c0;color:#fff;width:100%;margin-top:8px}
+#start{position:fixed;inset:0;z-index:2000;background:#000a;display:flex;align-items:center;justify-content:center;padding:20px}
+#start div{background:#fff;border-radius:14px;padding:18px;max-width:420px}
+#start h2{color:#b00000;margin:0 0 8px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="top" class="box"><div id="status">Standort: tippe auf „Ich“</div><div id="warn">⚠️ Du bist abseits der Wege! Geh auf demselben Weg zurück. Blindgänger-Gefahr.</div></div>
+<div id="btns" class="box">
+ <button id="bMe">📍 Ich</button><button id="bList">☰ Ziele</button><button id="bLayer">⛰ Relief</button><button id="bOff">⬇ Offline</button><button id="bStop" hidden>✕ Ziel</button>
+</div>
+<div id="panel" class="box"><header><input id="q" type="search" placeholder="Suchen: Range, Bunker, V6 …"><button id="bClose">Schließen</button></header><div id="list"></div></div>
+<div id="start"><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><button id="ok" class="on">Verstanden</button></div></div>
+<script src="vendor/leaflet.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const B=[[49.524,11.016],[49.592,11.114]];
+const map=L.map('map',{zoomControl:false,maxBounds:L.latLngBounds(B).pad(.3),minZoom:12,maxZoom:19}).fitBounds(B);
+const tiles=(n,max)=>L.tileLayer('tiles/'+n+'/{z}/{x}/{y}.jpg',{maxNativeZoom:max,maxZoom:19,minZoom:12,bounds:B,
+ attribution:'DGM1 © Bayer. Vermessungsverwaltung (CC BY 4.0), © OpenStreetMap, Overture'});
+const base=tiles('map',17),relief=tiles('relief',16);base.addTo(map);
+
+const R=6371000,rad=Math.PI/180;
+const KX=R*rad*Math.cos(49.558*rad),KY=R*rad;
+const xy=([lon,lat])=>[lon*KX,lat*KY];
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function seg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
+ const t=l?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l)):0;
+ const q=[a[0]+t*dx,a[1]+t*dy];return {d:dist(p,q),q,t}}
+
+let N=[],E=[],adj=[],comp=[],pts=[],me=null,acc=0,target=null,follow=false,watch=null,offCount=0;
+const done=new Set(JSON.parse(localStorage.getItem('done')||'[]'));
+const ll=m=>[m[1]/KY,m[0]/KX];
+const meDot=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1});
+const meAcc=L.circle([0,0],{radius:0,weight:1,color:'#1a73e8',fillOpacity:.12});
+const route=L.polyline([],{color:'#1a73e8',weight:7,opacity:.85}).addTo(map);
+const rest=L.polyline([],{color:'#7800aa',weight:2,dashArray:'4 6'}).addTo(map);
+
+function nearest(p,c){let best={d:1e12};for(let i=0;i<E.length;i++){const[a,b]=E[i];if(c!==undefined&&comp[a]!==c)continue;
+ const s=seg(p,N[a],N[b]);if(s.d<best.d)best={d:s.d,q:s.q,a,b}}return best}
+
+function path(s,t){ // Dijkstra zwischen zwei Punkten auf Wegkanten
+ const D=new Float64Array(N.length).fill(Infinity),P=new Int32Array(N.length).fill(-1),H=[];
+ const push=(d,n)=>{H.push([d,n]);let i=H.length-1;while(i){const p=(i-1)>>1;if(H[p][0]<=H[i][0])break;[H[p],H[i]]=[H[i],H[p]];i=p}};
+ const pop=()=>{const top=H[0],last=H.pop();if(H.length){H[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,m=i;
+  if(l<H.length&&H[l][0]<H[m][0])m=l;if(r<H.length&&H[r][0]<H[m][0])m=r;if(m===i)break;[H[m],H[i]]=[H[i],H[m]];i=m}}return top};
+ for(const n of[s.a,s.b]){D[n]=dist(s.q,N[n]);push(D[n],n)}
+ while(H.length){const[d,n]=pop();if(d>D[n])continue;
+  for(const[m,w]of adj[n])if(d+w<D[m]){D[m]=d+w;P[m]=n;push(D[m],m)}}
+ let end=D[t.a]+dist(N[t.a],t.q)<D[t.b]+dist(N[t.b],t.q)?t.a:t.b;
+ let len=D[end]+dist(N[end],t.q);
+ const same=(s.a===t.a&&s.b===t.b)||(s.a===t.b&&s.b===t.a);
+ if(same&&dist(s.q,t.q)<=len)return{line:[s.q,t.q],len:dist(s.q,t.q)};
+ if(!isFinite(len))return null;
+ const line=[t.q];for(let n=end;n>=0;n=P[n])line.push(N[n]);line.push(s.q);return{line:line.reverse(),len}}
+
+const fmt=m=>m<1000?Math.round(m/5)*5+' m':(m/1000).toFixed(1).replace('.',',')+' km';
+const dirs=['Norden','Nordosten','Osten','Südosten','Süden','Südwesten','Westen','Nordwesten'];
+const bearing=(a,b)=>dirs[Math.round((Math.atan2(b[0]-a[0],b[1]-a[1])/rad+360)%360/45)%8];
+
+function update(){
+ if(!N.length)return;
+ let text=me?'Standort auf ±'+Math.round(acc)+' m':'Standort: tippe auf „Ich“';
+ let warn=false;
+ if(me){const inside=me[0]>=11.016*KX&&me[0]<=11.114*KX&&me[1]>=49.524*KY&&me[1]<=49.592*KY;
+  if(!inside)text+=' · außerhalb der Karte';
+  else if(acc<=30){const off=nearest(me).d;offCount=off>Math.max(25,acc)?offCount+1:0;warn=offCount>=2}
+  else text+=' · zu ungenau für die Wegprüfung'}
+ if(warn&&$('warn').style.display!=='block'&&navigator.vibrate)navigator.vibrate([400,200,400]);
+ $('warn').style.display=warn?'block':'none';
+ route.setLatLngs([]);rest.setLatLngs([]);
+ if(target){const goal=xy([target.lon,target.lat]);
+  // Ziel immer auf dem Wegenetz, das vom Standort aus erreichbar ist
+  const s=me?nearest(me):null,t=nearest(goal,s?comp[s.a]:undefined);
+  rest.setLatLngs([ll(t.q),ll(goal)]);
+  text='<b>'+target.id+' · '+target.name+'</b><br>';
+  if(me){const r=path(s,t);
+   if(r){route.setLatLngs(r.line.map(ll));
+    const next=r.line.find(q=>dist(q,me)>30)||t.q;
+    text+=dist(me,t.q)<20?'Du bist am nächsten Wegpunkt.':fmt(r.len)+' auf Wegen, zuerst Richtung '+bearing(me,next)}
+   else text+='Kein durchgehender Weg gefunden'}
+  else text+='Tippe auf „Ich“ für die Route';
+  if(t.d>20)text+='<br>Ziel liegt '+fmt(t.d)+' abseits des Weges ('+bearing(t.q,goal)+'). Nur vom Weg aus ansehen.'}
+ $('status').innerHTML=text;
+}
+
+function locate(){
+ follow=true;$('bMe').classList.add('on');
+ if(watch!==null){if(me)map.setView(ll(me),Math.max(map.getZoom(),16));return}
+ if(!navigator.geolocation||!isSecureContext){$('status').textContent='Standort geht nur über eine https-Adresse.';return}
+ $('status').textContent='Suche GPS …';
+ watch=navigator.geolocation.watchPosition(p=>{
+  const c=[p.coords.latitude,p.coords.longitude];me=xy([c[1],c[0]]);acc=p.coords.accuracy;
+  meDot.setLatLng(c).addTo(map);meAcc.setLatLng(c).setRadius(acc).addTo(map);
+  if(follow)map.setView(c,Math.max(map.getZoom(),16));update()},
+  e=>{$('status').textContent=e.code===1?'Standort nicht erlaubt. Bitte in den Browser-Einstellungen freigeben.':'Kein GPS-Signal.'},
+  {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+ navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});
+}
+map.on('dragstart',()=>{follow=false;$('bMe').classList.remove('on')});
+
+function go(p){target=p;map.closePopup();$('panel').style.display='none';$('bStop').hidden=false;update();
+ if(!me){follow=false;map.setView([p.lat,p.lon],16)}}
+function popup(p){const d=document.createElement('div');
+ d.innerHTML='<b></b><br><span></span><button>Hinführen</button>';
+ d.querySelector('b').textContent=p.id+' · '+p.name;d.querySelector('span').textContent=p.info;
+ d.querySelector('button').onclick=()=>go(p);return d}
+function render(){const q=$('q').value.toLowerCase();
+ const list=pts.filter(p=>(p.id+' '+p.name+' '+p.info).toLowerCase().includes(q));
+ if(me)list.sort((a,b)=>dist(me,xy([a.lon,a.lat]))-dist(me,xy([b.lon,b.lat])));
+ $('list').replaceChildren(...list.map(p=>{const r=document.createElement('div');r.className='row';
+  r.innerHTML='<span class="dot '+p.kind+'">'+p.id+'</span><div><span></span><small></small></div><input type="checkbox" title="abgegangen">';
+  r.querySelector(':scope>div>span').textContent=p.name;
+  r.querySelector('small').textContent=(me?fmt(dist(me,xy([p.lon,p.lat])))+' · ':'')+p.info;
+  const c=r.querySelector('input');c.checked=done.has(p.id);
+  c.onclick=e=>{e.stopPropagation();c.checked?done.add(p.id):done.delete(p.id);localStorage.setItem('done',JSON.stringify([...done]))};
+  r.onclick=()=>go(p);return r}))}
+
+$('ok').onclick=()=>$('start').remove();
+$('bMe').onclick=locate;
+$('bList').onclick=()=>{render();$('panel').style.display='flex'};
+$('bClose').onclick=()=>$('panel').style.display='none';
+$('q').oninput=render;
+$('bStop').onclick=()=>{target=null;$('bStop').hidden=true;update()};
+$('bLayer').onclick=()=>{const on=map.hasLayer(base);map.removeLayer(on?base:relief);map.addLayer(on?relief:base);$('bLayer').classList.toggle('on',on)};
+$('bOff').onclick=async()=>{const b=$('bOff');
+ if(!('caches'in window)){b.textContent='Nur mit https';return}
+ b.disabled=true;
+ try{await navigator.serviceWorker.ready;
+  const urls=await(await fetch('kacheln.json')).json(),c=await caches.open('forst-v1');
+  for(let i=0;i<urls.length;i+=20){await c.addAll(urls.slice(i,i+20));b.textContent=Math.round(i/urls.length*100)+' %'}
+  b.textContent='✓ Offline';}
+ catch(e){b.textContent='Fehler – nochmal';b.disabled=false}};
+
+Promise.all(['wege.json','punkte.json'].map(u=>fetch(u).then(r=>r.json()))).then(([w,p])=>{
+ N=w.n.map(xy);E=w.e;adj=N.map(()=>[]);
+ for(const[a,b]of E){const d=dist(N[a],N[b]);adj[a].push([b,d]);adj[b].push([a,d])}
+ comp=new Int32Array(N.length).fill(-1);
+ for(let i=0;i<N.length;i++)if(comp[i]<0){const s=[i];comp[i]=i;while(s.length){for(const[m]of adj[s.pop()])if(comp[m]<0){comp[m]=i;s.push(m)}}}
+ // nur das zusammenhängende Hauptnetz verwenden
+ const size={};comp.forEach(c=>size[c]=(size[c]||0)+1);
+ const main=+Object.keys(size).sort((a,b)=>size[b]-size[a])[0];
+ E=E.filter(([a])=>comp[a]===main);
+ pts=p;
+ for(const x of pts)L.marker([x.lat,x.lon],{icon:L.divIcon({className:'',html:'<div class="dot '+x.kind+'">'+x.id+'</div>',iconSize:[34,34]})})
+  .bindPopup(()=>popup(x)).addTo(map);
+ update();
+});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
