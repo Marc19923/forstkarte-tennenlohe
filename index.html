@@ -26,7 +26,7 @@ button.on{background:#1565c0;color:#fff}
 .row div{flex:1}.row small{color:#666;display:block}
 .row input{width:22px;height:22px}
 .dot{width:30px;height:30px;border-radius:50%;color:#fff;font:700 12px/30px system-ui;text-align:center;border:2px solid #fff;box-shadow:0 0 3px #000}
-.mil{background:#c80000}.u{background:#d76e00}.v{background:#7800aa}.o{background:#145a28}.p{background:#1446be}
+.mil{background:#c80000}.u{background:#d76e00}.v{background:#7800aa}.o{background:#145a28}.p{background:#1446be}.l{background:#007896}
 .leaflet-popup-content button{background:#1565c0;color:#fff;width:100%;margin-top:8px}
 #start{position:fixed;inset:0;z-index:2000;background:#000a;display:flex;align-items:center;justify-content:center;padding:20px}
 #start div{background:#fff;border-radius:14px;padding:18px;max-width:420px}
@@ -157,7 +157,7 @@ $('bOff').onclick=async()=>{const b=$('bOff');
  if(!('caches'in window)){b.textContent='Nur mit https';return}
  b.disabled=true;
  try{await navigator.serviceWorker.ready;
-  const urls=await(await fetch('kacheln.json')).json(),c=await caches.open('forst-v1');
+  const urls=await(await fetch('kacheln.json')).json(),c=await caches.open('forst-v2');
   for(let i=0;i<urls.length;i+=20){await c.addAll(urls.slice(i,i+20));b.textContent=Math.round(i/urls.length*100)+' %'}
   b.textContent='✓ Offline';}
  catch(e){b.textContent='Fehler – nochmal';b.disabled=false}};
