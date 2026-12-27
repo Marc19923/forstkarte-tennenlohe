@@ -157,7 +157,7 @@ $('bOff').onclick=async()=>{const b=$('bOff');
  if(!('caches'in window)){b.textContent='Nur mit https';return}
  b.disabled=true;
  try{await navigator.serviceWorker.ready;
-  const urls=await(await fetch('kacheln.json')).json(),c=await caches.open('forst-v2');
+  const urls=await(await fetch('kacheln.json')).json(),c=await caches.open('forst-v5');
   for(let i=0;i<urls.length;i+=20){await c.addAll(urls.slice(i,i+20));b.textContent=Math.round(i/urls.length*100)+' %'}
   b.textContent='✓ Offline';}
  catch(e){b.textContent='Fehler – nochmal';b.disabled=false}};
