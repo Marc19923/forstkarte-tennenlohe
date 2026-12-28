@@ -72,7 +72,7 @@ button.on{background:#1565c0;color:#fff}
 <script src="vendor/leaflet.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const CACHE='forst-kacheln-1';
+const CACHE='forst-kacheln-2';
 const B=[[49.524,11.016],[49.592,11.114]];
 const map=L.map('map',{zoomControl:false,maxBounds:L.latLngBounds(B).pad(.3),minZoom:12,maxZoom:19}).fitBounds(B);
 const tiles=(n,max)=>L.tileLayer('tiles/'+n+'/{z}/{x}/{y}.jpg',{maxNativeZoom:max,maxZoom:19,minZoom:12,bounds:B,
@@ -159,7 +159,7 @@ function makeTour(){
   const stops=[nearest(startXY),...sel.map(p=>snap([p.lon,p.lat]))];
   const M=stops.map(s=>distances(s,stops));
   const o=order(M,$('loop').checked);
-  tour={ids:o.slice(1).map(i=>sel[i-1].id),total:sel.length,loop:$('loop').checked,home:ll(stops[0].q)};
+  tour={ids:o.slice(1).map(i=>sel[i-1].id),all:sel.map(p=>p.id),total:sel.length,loop:$('loop').checked,home:ll(stops[0].q)};
   save();drawWhole();setTarget();
   if(!me||from!=='me'){follow=false;const b=whole.getBounds();b.isValid()&&map.fitBounds(b,{padding:[40,90]})}
  },30)}
@@ -171,7 +171,7 @@ function drawWhole(){ // blasse Linie über alle noch offenen Ziele
  for(let i=1;i<q.length;i++){const r=path(q[i-1],q[i]);r&&parts.push(r.line.map(ll))}
  whole.setLatLngs(parts)}
 function setTarget(){
- $('tourbar').style.display=tour?'flex':'none';$('bStop').hidden=true;
+ $('tourbar').style.display=tour?'flex':'none';$('bStop').hidden=true;show();
  if(!tour){target=null;whole.setLatLngs([]);update();return}
  if(tour.ids.length)target=byId(tour.ids[0]);
  else if(tour.loop)target={id:'⌂',name:'Zurück zum Start',lat:tour.home[0],lon:tour.home[1],home:true};
@@ -208,6 +208,14 @@ function chips(){
   ...[['Alle',true],['Keine',false]].map(([t,on])=>{const b=document.createElement('button');b.className='chip';b.textContent=t;
    b.onclick=()=>{kinds=new Set(on?KINDS.map(k=>k[0]):[]);pick=new Set(on?pts.map(p=>p.id):[]);chips();fillPicks();count()};return b}))}
 let tapping=false;const markers=new Map();
+const shapes=new Map(); // Umrisse je Punkt-Nummer
+function show(){ // während einer Route nur deren Punkte zeigen, sonst alle
+ const set=tour&&!tapping?new Set(tour.all||tour.ids):null;
+ for(const id of markers.keys()){const vis=!set||set.has(id),m=markers.get(id),g=shapes.get(id);
+  if(vis){map.hasLayer(m)||m.addTo(map);g&&(map.hasLayer(g)||g.addTo(map))}
+  else{m.remove();g&&g.remove()}
+  m.setOpacity(set&&!tour.ids.includes(id)?.45:1)}
+ mark()}
 function mark(){ // angetippte Punkte hervorheben
  for(const[id,m]of markers){const d=m.getElement()?.querySelector('.dot');d&&d.classList.toggle('sel',tapping&&pick.has(id))}
  $('bTapGo').textContent='▶ Route erstellen ('+pick.size+')';$('bTapGo').disabled=!pick.size}
@@ -216,7 +224,7 @@ function tapMode(on){
  $('tapbar').style.display=on?'flex':'none';$('btns').style.display=on?'none':'flex';
  $('tourbar').style.display=!on&&tour?'flex':'none';
  if(on){$('plan').style.display='none';$('status').textContent='Tippe die Punkte an, die du ablaufen willst. Noch mal tippen wählt ab.'}else update();
- mark()}
+ show()}
 $('bTap').onclick=()=>{pick=new Set();kinds=new Set();tapMode(true)};
 $('bTapStop').onclick=()=>{pick=new Set();kinds=new Set(['mil']);tapMode(false)};
 $('bTapGo').onclick=()=>{tapMode(false);$('onlyNew').checked=false;makeTour()};
@@ -279,7 +287,7 @@ function locate(){
 }
 map.on('dragstart',()=>{follow=false;$('bMe').classList.remove('on')});
 
-function go(p){if(tour){tour=null;save();whole.setLatLngs([]);$('tourbar').style.display='none'}target=p;map.closePopup();$('panel').style.display='none';$('bStop').hidden=false;update();
+function go(p){if(tour){tour=null;save();whole.setLatLngs([]);$('tourbar').style.display='none';show()}target=p;map.closePopup();$('panel').style.display='none';$('bStop').hidden=false;update();
  if(!me){follow=false;map.setView([p.lat,p.lon],16)}}
 function popup(p){const d=document.createElement('div');
  d.innerHTML='<b></b><br><span></span><button>Hinführen</button>';
@@ -327,7 +335,7 @@ $('bOff').onclick=async()=>{const b=$('bOff');
   else b.textContent='✓ Offline';}
  catch(e){b.textContent=e.name==='QuotaExceededError'?'Speicher voll':'Fehler – nochmal';b.disabled=false}};
 
-Promise.all(['wege.json','punkte.json'].map(u=>fetch(u).then(r=>r.json()))).then(([w,p])=>{
+Promise.all(['wege.json','punkte.json','umrisse.json'].map(u=>fetch(u).then(r=>r.json()))).then(([w,p,um])=>{
  N=w.n.map(xy);E=w.e;adj=N.map(()=>[]);
  for(const[a,b]of E){const d=dist(N[a],N[b]);adj[a].push([b,d]);adj[b].push([a,d])}
  comp=new Int32Array(N.length).fill(-1);
@@ -340,7 +348,13 @@ Promise.all(['wege.json','punkte.json'].map(u=>fetch(u).then(r=>r.json()))).then
  for(const x of pts)markers.set(x.id,L.marker([x.lat,x.lon],{icon:L.divIcon({className:'',html:'<div class="dot '+x.kind+'">'+x.id+'</div>',iconSize:[34,34]})})
   .on('click',()=>{if(tapping){pick.has(x.id)?pick.delete(x.id):pick.add(x.id);mark()}
     else L.popup({offset:[0,-12]}).setLatLng([x.lat,x.lon]).setContent(popup(x)).openOn(map)}).addTo(map));
-  const saved=JSON.parse(localStorage.getItem('tour')||'null');
+  const COLOR=Object.fromEntries(KINDS.map(k=>[k[0],k[2]]));
+ for(const x of pts){const u=um[x.id];if(!u)continue;
+  const o={color:COLOR[x.kind],weight:3,fill:false,interactive:false},g=L.layerGroup();
+  if(u.c)L.circle([u.c[0],u.c[1]],{...o,radius:u.c[2]}).addTo(g);
+  for(const l of u.l)L.polyline(l,o).addTo(g);
+  shapes.set(x.id,g.addTo(map))}
+ const saved=JSON.parse(localStorage.getItem('tour')||'null');
  if(saved&&Array.isArray(saved.ids)){saved.ids=saved.ids.filter(byId);tour=saved;drawWhole();setTarget()}else update();
 });
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
