@@ -28,6 +28,8 @@ button.on{background:#1565c0;color:#fff}
 .dot{width:30px;height:30px;border-radius:50%;color:#fff;font:700 12px/30px system-ui;text-align:center;border:2px solid #fff;box-shadow:0 0 3px #000}
 .mil{background:#c80000}.u{background:#d76e00}.v{background:#7800aa}.o{background:#145a28}.p{background:#1446be}.l{background:#007896}
 .leaflet-popup-content button{background:#1565c0;color:#fff;width:100%;margin-top:8px}
+#danger{display:block;width:100%;margin-top:8px;padding:7px 8px;background:#b00000;color:#fff;font-size:14px;text-align:left}
+#start[hidden]{display:none}
 #start{position:fixed;inset:0;z-index:2000;background:#000a;display:flex;align-items:center;justify-content:center;padding:20px}
 #start div{background:#fff;border-radius:14px;padding:18px;max-width:420px}
 #start h2{color:#b00000;margin:0 0 8px}
@@ -51,7 +53,7 @@ button.on{background:#1565c0;color:#fff}
 </head>
 <body>
 <div id="map"></div>
-<div id="top" class="box"><div id="status">Standort: tippe auf „Ich“</div><div id="warn">⚠️ Du bist abseits der Wege! Geh auf demselben Weg zurück. Blindgänger-Gefahr.</div></div>
+<div id="top" class="box"><div id="status">Standort: tippe auf „Ich“</div><button id="danger">⚠️ Blindgänger: nur auf den Wegen bleiben. Mehr ›</button><div id="warn">⚠️ Du bist abseits der Wege! Geh auf demselben Weg zurück. Blindgänger-Gefahr.</div></div>
 <div id="btns" class="box">
  <button id="bMe">📍 Ich</button><button id="bList">☰ Ziele</button><button id="bPlan">🧭 Route</button><button id="bLayer">⛰ Relief</button><button id="bOff">⬇ Offline</button><button id="bStop" hidden>✕ Ziel</button>
 </div>
@@ -68,7 +70,7 @@ button.on{background:#1565c0;color:#fff}
 </div><footer><button id="bCancel">Schließen</button><button id="bMake" class="on">Route erstellen</button></footer></div>
 <div id="tourbar" class="box"><button id="bDone">✓ Gesehen</button><button id="bSkip">⏭ Überspringen</button><button id="bEnd">✕ Route beenden</button></div>
 <div id="tapbar" class="box"><button id="bTapGo" class="on">▶ Route erstellen</button><button id="bTapStop">✕ Abbrechen</button></div>
-<div id="start"><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><p id="instHint" hidden></p><button id="bInst" class="on" hidden style="width:100%;margin-bottom:8px">📲 Auf den Startbildschirm legen</button><button id="ok" class="on">Verstanden</button></div></div>
+<div id="start" hidden><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><p id="instHint" hidden></p><button id="bInst" class="on" hidden style="width:100%;margin-bottom:8px">📲 Auf den Startbildschirm legen</button><button id="ok" class="on">Verstanden</button></div></div>
 <script src="vendor/leaflet.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -318,8 +320,8 @@ if(!installed){$('instHint').hidden=false;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;const b=$('bInst');if(b){b.hidden=false;$('instHint').hidden=true}});
 addEventListener('appinstalled',()=>{const b=$('bInst');if(b){b.hidden=true;$('instHint').hidden=false;$('instHint').textContent='✓ Installiert. Das Symbol „Forstkarte“ liegt jetzt auf dem Gerät.'}});
 $('bInst').onclick=()=>{if(installEvent){installEvent.prompt();installEvent=null}};
-$('ok').onclick=()=>{$('start').remove();
- if(installed)$('bOff').click()}; // als App: Offline-Karte von selbst, Standort erst über „Ich“
+$('danger').onclick=()=>$('start').hidden=false;
+$('ok').onclick=()=>$('start').hidden=true;
 $('bMe').onclick=locate;
 $('bList').onclick=()=>{$('plan').style.display='none';render();$('panel').style.display='flex'};
 $('bClose').onclick=()=>$('panel').style.display='none';
@@ -372,7 +374,11 @@ Promise.all(['wege.json','punkte.json','umrisse.json'].map(u=>fetch(u).then(r=>r
  const saved=JSON.parse(localStorage.getItem('tour')||'null');
  if(saved&&Array.isArray(saved.ids)){saved.ids=saved.ids.filter(byId);tour=saved;drawWhole();setTarget()}else update();
 });
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker'in navigator){
+ // neue Version sofort übernehmen, aber nicht unterwegs mit Standort oder Ziel
+ if(navigator.serviceWorker.controller)navigator.serviceWorker.addEventListener('controllerchange',()=>{if(watch===null&&!target)location.reload()},{once:true});
+ navigator.serviceWorker.register('sw.js').catch(()=>{})}
+if(installed)$('bOff').click(); // als App: Offline-Karte von selbst, Standort erst über „Ich“
 </script>
 </body>
 </html>
