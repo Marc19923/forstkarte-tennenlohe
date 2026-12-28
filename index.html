@@ -31,20 +31,48 @@ button.on{background:#1565c0;color:#fff}
 #start{position:fixed;inset:0;z-index:2000;background:#000a;display:flex;align-items:center;justify-content:center;padding:20px}
 #start div{background:#fff;border-radius:14px;padding:18px;max-width:420px}
 #start h2{color:#b00000;margin:0 0 8px}
+#plan{left:0;right:0;bottom:0;max-height:85%;display:none;flex-direction:column;border-radius:14px 14px 0 0;z-index:1100}
+#plan .body{overflow:auto;padding:0 12px}
+#plan h3{margin:12px 0 8px;font-size:15px}
+#chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:flex;align-items:center;gap:7px;border:2px solid #ccc;box-shadow:none;padding:8px 10px}
+.chip.on{border-color:#111;font-weight:700}.chip i{width:18px;height:18px;border-radius:50%;display:inline-block}
+#plan label{display:flex;gap:10px;align-items:center;padding:7px 0}
+#plan input[type=checkbox]{width:22px;height:22px;flex:none}
+#plan select{font:inherit;padding:8px;flex:1}
+#picks label{border-top:1px solid #eee}
+#plan footer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid #ddd}
+#plan footer button{flex:1}
+#tourbar{display:none;left:10px;bottom:calc(48px + env(safe-area-inset-bottom));background:none;box-shadow:none;gap:8px;flex-direction:column}
+#tapbar{display:none;left:10px;right:10px;bottom:calc(48px + env(safe-area-inset-bottom));gap:8px;padding:10px;z-index:1050}
+#tapbar button{flex:1}
+.dot.sel{outline:5px solid #00c8ff;box-shadow:0 0 0 9px #0008;transform:scale(1.15)}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="top" class="box"><div id="status">Standort: tippe auf „Ich“</div><div id="warn">⚠️ Du bist abseits der Wege! Geh auf demselben Weg zurück. Blindgänger-Gefahr.</div></div>
 <div id="btns" class="box">
- <button id="bMe">📍 Ich</button><button id="bList">☰ Ziele</button><button id="bLayer">⛰ Relief</button><button id="bOff">⬇ Offline</button><button id="bStop" hidden>✕ Ziel</button>
+ <button id="bMe">📍 Ich</button><button id="bList">☰ Ziele</button><button id="bPlan">🧭 Route</button><button id="bLayer">⛰ Relief</button><button id="bOff">⬇ Offline</button><button id="bStop" hidden>✕ Ziel</button>
 </div>
 <div id="panel" class="box"><header><input id="q" type="search" placeholder="Suchen: Range, Bunker, V6 …"><button id="bClose">Schließen</button></header><div id="list"></div></div>
+<div id="plan" class="box"><div class="body">
+ <button id="bTap" class="on" style="width:100%;margin-top:12px">👆 Punkte direkt auf der Karte antippen</button>
+ <h3>1. Farben, die du ablaufen willst</h3><div id="chips"></div>
+ <label><input type="checkbox" id="onlyNew">Schon besuchte Punkte weglassen</label>
+ <h3>2. Einzelne Punkte an- oder abwählen</h3>
+ <details><summary id="pickSum">Liste öffnen</summary><div id="picks"></div></details>
+ <h3>3. Start</h3>
+ <label><select id="from"></select></label>
+ <label><input type="checkbox" id="loop" checked>Am Ende zurück zum Start</label>
+</div><footer><button id="bCancel">Schließen</button><button id="bMake" class="on">Route erstellen</button></footer></div>
+<div id="tourbar" class="box"><button id="bDone">✓ Gesehen</button><button id="bSkip">⏭ Überspringen</button><button id="bEnd">✕ Route beenden</button></div>
+<div id="tapbar" class="box"><button id="bTapGo" class="on">▶ Route erstellen</button><button id="bTapStop">✕ Abbrechen</button></div>
 <div id="start"><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><button id="ok" class="on">Verstanden</button></div></div>
 <script src="vendor/leaflet.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const CACHE='forst-v8';
+const CACHE='forst-kacheln-1';
 const B=[[49.524,11.016],[49.592,11.114]];
 const map=L.map('map',{zoomControl:false,maxBounds:L.latLngBounds(B).pad(.3),minZoom:12,maxZoom:19}).fitBounds(B);
 const tiles=(n,max)=>L.tileLayer('tiles/'+n+'/{z}/{x}/{y}.jpg',{maxNativeZoom:max,maxZoom:19,minZoom:12,bounds:B,
@@ -89,8 +117,126 @@ const fmt=m=>m<1000?Math.round(m/5)*5+' m':(m/1000).toFixed(1).replace('.',',')+
 const dirs=['Norden','Nordosten','Osten','Südosten','Süden','Südwesten','Westen','Nordwesten'];
 const bearing=(a,b)=>dirs[Math.round((Math.atan2(b[0]-a[0],b[1]-a[1])/rad+360)%360/45)%8];
 
+// ---------- Routenplaner ----------
+const KINDS=[['mil','Rot · Militär','#c80000'],['u','Orange · unklar','#d76e00'],['v','Lila · Verdacht','#7800aa'],
+ ['o','Grün · Orientierung','#145a28'],['l','Türkis · 1964','#007896'],['p','Blau · Parkplätze','#1446be']];
+let tour=null,pick=new Set(),kinds=new Set(['mil']),waiting=false;
+const whole=L.polyline([],{color:'#e0007a',weight:5,opacity:.55,dashArray:'10 8'}).addTo(map);
+const byId=id=>pts.find(p=>p.id===id);
+const snap=c=>nearest(xy(c));
+function distances(from,list){ // Weglänge von einem Wegpunkt zu vielen
+ const D=new Float64Array(N.length).fill(Infinity),H=[];
+ const push=(d,n)=>{H.push([d,n]);let i=H.length-1;while(i){const p=(i-1)>>1;if(H[p][0]<=H[i][0])break;[H[p],H[i]]=[H[i],H[p]];i=p}};
+ const pop=()=>{const top=H[0],last=H.pop();if(H.length){H[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,m=i;
+  if(l<H.length&&H[l][0]<H[m][0])m=l;if(r<H.length&&H[r][0]<H[m][0])m=r;if(m===i)break;[H[m],H[i]]=[H[i],H[m]];i=m}}return top};
+ for(const n of[from.a,from.b]){D[n]=dist(from.q,N[n]);push(D[n],n)}
+ while(H.length){const[d,n]=pop();if(d>D[n])continue;for(const[m,w]of adj[n])if(d+w<D[m]){D[m]=d+w;push(D[m],m)}}
+ return list.map(t=>{const same=(from.a===t.a&&from.b===t.b)||(from.a===t.b&&from.b===t.a);
+  const d=Math.min(D[t.a]+dist(N[t.a],t.q),D[t.b]+dist(N[t.b],t.q),same?dist(from.q,t.q):Infinity);
+  return isFinite(d)?d:1e7})}
+function order(M,loop){ // Reihenfolge: nächster Nachbar, dann verbessern; 0 = Start
+ const n=M.length,t=[0],rest=new Set([...Array(n).keys()].slice(1));
+ while(rest.size){const a=t[t.length-1];let b,best=Infinity;for(const i of rest)if(M[a][i]<best){best=M[a][i];b=i}t.push(b);rest.delete(b)}
+ const d=(a,b)=>b===undefined?(loop?M[a][0]:0):M[a][b];
+ let better=true,round=0;
+ while(better&&round++<60){better=false;
+  for(let i=1;i<n-1;i++)for(let j=i+1;j<n;j++){ // Abschnitt umdrehen
+   if(d(t[i-1],t[j])+d(t[i],t[j+1])<d(t[i-1],t[i])+d(t[j],t[j+1])-1){t.splice(i,j-i+1,...t.slice(i,j+1).reverse());better=true}}
+  for(let i=1;i<n;i++){const x=t[i],gain=d(t[i-1],x)+(t[i+1]===undefined?d(x):d(x,t[i+1]))-d(t[i-1],t[i+1]); // Punkt umsetzen
+   let at=-1,cost=gain-1;
+   for(let k=0;k<n;k++){if(k===i||k===i-1)continue;const c=d(t[k],x)+(t[k+1]===undefined?d(x):d(x,t[k+1]))-d(t[k],t[k+1]);if(c<cost){cost=c;at=k}}
+   if(at>=0){t.splice(i,1);t.splice((at>i?at-1:at)+1,0,x);better=true}}}
+ return t}
+function makeTour(){
+ const sel=[...pick].map(byId).filter(p=>p&&!($('onlyNew').checked&&done.has(p.id)));
+ if(!sel.length){alert('Wähle mindestens einen Punkt.');return}
+ const from=$('from').value;
+ if(from==='me'&&!me){waiting=true;locate();$('status').textContent='Warte auf GPS, dann wird die Route berechnet …';$('plan').style.display='none';return}
+ const startXY=from==='me'?me:xy([byId(from).lon,byId(from).lat]);
+ if(startXY[0]<11.0*KX||startXY[0]>11.13*KX||startXY[1]<49.51*KY||startXY[1]>49.61*KY){alert('Du bist außerhalb der Karte. Wähle als Start einen Parkplatz.');return}
+ $('plan').style.display='none';$('status').textContent='Berechne Route …';
+ setTimeout(()=>{
+  const stops=[nearest(startXY),...sel.map(p=>snap([p.lon,p.lat]))];
+  const M=stops.map(s=>distances(s,stops));
+  const o=order(M,$('loop').checked);
+  tour={ids:o.slice(1).map(i=>sel[i-1].id),total:sel.length,loop:$('loop').checked,home:ll(stops[0].q)};
+  save();drawWhole();setTarget();
+  if(!me||from!=='me'){follow=false;const b=whole.getBounds();b.isValid()&&map.fitBounds(b,{padding:[40,90]})}
+ },30)}
+const save=()=>tour?localStorage.setItem('tour',JSON.stringify(tour)):localStorage.removeItem('tour');
+function drawWhole(){ // blasse Linie über alle noch offenen Ziele
+ if(!tour){whole.setLatLngs([]);return}
+ const c=[tour.home,...tour.ids.map(id=>{const p=byId(id);return[p.lat,p.lon]})];if(tour.loop)c.push(tour.home);
+ const q=c.map(([la,lo])=>snap([lo,la])),parts=[];
+ for(let i=1;i<q.length;i++){const r=path(q[i-1],q[i]);r&&parts.push(r.line.map(ll))}
+ whole.setLatLngs(parts)}
+function setTarget(){
+ $('tourbar').style.display=tour?'flex':'none';$('bStop').hidden=true;
+ if(!tour){target=null;whole.setLatLngs([]);update();return}
+ if(tour.ids.length)target=byId(tour.ids[0]);
+ else if(tour.loop)target={id:'⌂',name:'Zurück zum Start',lat:tour.home[0],lon:tour.home[1],home:true};
+ else{tour=null;save();setTarget();$('status').textContent='Route geschafft ✓';return}
+ update()}
+function advance(seen){
+ if(!tour)return;
+ const id=tour.ids.shift();
+ if(id===undefined){tour=null}else if(seen){done.add(id);localStorage.setItem('done',JSON.stringify([...done]))}
+ save();drawWhole();setTarget()}
+let near=0;
+function arrived(){ // zwei genaue Messungen nahe am Zielpunkt
+ if(!tour||!me||!target||acc>35){near=0;return}
+ const t=nearest(xy([target.lon,target.lat]));
+ near=dist(me,t.q)<25?near+1:0;
+ if(near>=2){near=0;navigator.vibrate&&navigator.vibrate(200);
+  const name=target.id+' '+target.name,off=t.d>25?' Es liegt '+fmt(t.d)+' abseits, nur vom Weg aus ansehen.':'';
+  advance(true);flash('✓ '+name+' erreicht.'+off)}}
+let note='',noteUntil=0;
+function flash(m){note=m;noteUntil=Date.now()+8000;update();setTimeout(update,8100)}
+function fillPicks(){
+ $('picks').replaceChildren(...pts.map(p=>{const l=document.createElement('label');
+  l.innerHTML='<input type="checkbox"><span class="dot '+p.kind+'">'+p.id+'</span><span></span>';
+  l.querySelector('span:last-child').textContent=p.name+(done.has(p.id)?' ✓':'');
+  const c=l.querySelector('input');c.checked=pick.has(p.id);
+  c.onchange=()=>{c.checked?pick.add(p.id):pick.delete(p.id);count()};return l}))}
+function count(){$('pickSum').textContent=pick.size+' Punkte ausgewählt – Liste öffnen'}
+function chips(){
+ $('chips').replaceChildren(...KINDS.map(([k,name,col])=>{const b=document.createElement('button');
+  b.className='chip'+(kinds.has(k)?' on':'');b.dataset.k=k;
+  b.innerHTML='<i style="background:'+col+'"></i>'+name+' ('+pts.filter(p=>p.kind===k).length+')';
+  b.onclick=()=>{const on=!kinds.has(k);on?kinds.add(k):kinds.delete(k);
+   for(const p of pts)if(p.kind===k)on?pick.add(p.id):pick.delete(p.id);chips();fillPicks();count()};return b}),
+  ...[['Alle',true],['Keine',false]].map(([t,on])=>{const b=document.createElement('button');b.className='chip';b.textContent=t;
+   b.onclick=()=>{kinds=new Set(on?KINDS.map(k=>k[0]):[]);pick=new Set(on?pts.map(p=>p.id):[]);chips();fillPicks();count()};return b}))}
+let tapping=false;const markers=new Map();
+function mark(){ // angetippte Punkte hervorheben
+ for(const[id,m]of markers){const d=m.getElement()?.querySelector('.dot');d&&d.classList.toggle('sel',tapping&&pick.has(id))}
+ $('bTapGo').textContent='▶ Route erstellen ('+pick.size+')';$('bTapGo').disabled=!pick.size}
+function tapMode(on){
+ tapping=on;map.closePopup();
+ $('tapbar').style.display=on?'flex':'none';$('btns').style.display=on?'none':'flex';
+ $('tourbar').style.display=!on&&tour?'flex':'none';
+ if(on){$('plan').style.display='none';$('status').textContent='Tippe die Punkte an, die du ablaufen willst. Noch mal tippen wählt ab.'}else update();
+ mark()}
+$('bTap').onclick=()=>{pick=new Set();kinds=new Set();tapMode(true)};
+$('bTapStop').onclick=()=>{pick=new Set();kinds=new Set(['mil']);tapMode(false)};
+$('bTapGo').onclick=()=>{tapMode(false);$('onlyNew').checked=false;makeTour()};
+function openPlan(){
+ if(!pts.length)return;
+ if(!pick.size&&kinds.size)for(const p of pts)if(kinds.has(p.kind))pick.add(p.id);
+ const sel=$('from'),old=sel.value;
+ sel.replaceChildren(new Option('Mein Standort','me'),...pts.filter(p=>p.kind==='p').map(p=>new Option(p.id+' · '+p.name,p.id)));
+ if(old)sel.value=old;
+ chips();fillPicks();count();$('panel').style.display='none';$('plan').style.display='flex'}
+$('bPlan').onclick=openPlan;
+$('bCancel').onclick=()=>$('plan').style.display='none';
+$('bMake').onclick=makeTour;
+$('bDone').onclick=()=>advance(true);
+$('bSkip').onclick=()=>advance(false);
+$('bEnd').onclick=()=>{if(confirm('Route beenden?')){tour=null;waiting=false;save();setTarget()}};
+
 function update(){
  if(!N.length)return;
+ if(tapping&&!me)return;
  let text=me?'Standort auf ±'+Math.round(acc)+' m':'Standort: tippe auf „Ich“';
  let warn=false;
  if(me){const inside=me[0]>=11.016*KX&&me[0]<=11.114*KX&&me[1]>=49.524*KY&&me[1]<=49.592*KY;
@@ -105,14 +251,16 @@ function update(){
   const s=me?nearest(me):null,t=nearest(goal,s?comp[s.a]:undefined);
   rest.setLatLngs([ll(t.q),ll(goal)]);
   text='<b>'+target.id+' · '+target.name+'</b><br>';
+  if(tour&&!target.home)text='Ziel '+(tour.total-tour.ids.length+1)+' von '+tour.total+': '+text;
   if(me){const r=path(s,t);
    if(r){route.setLatLngs(r.line.map(ll));
     const next=r.line.find(q=>dist(q,me)>30)||t.q;
     text+=dist(me,t.q)<20?'Du bist am nächsten Wegpunkt.':fmt(r.len)+' auf Wegen, zuerst Richtung '+bearing(me,next)}
    else text+='Kein durchgehender Weg gefunden'}
   else text+='Tippe auf „Ich“ für die Route';
+  if(tour&&note&&Date.now()<noteUntil)text+='<br><i>'+note+'</i>';
   if(t.d>20)text+='<br>Ziel liegt '+fmt(t.d)+' abseits des Weges ('+bearing(t.q,goal)+'). Nur vom Weg aus ansehen.'}
- $('status').innerHTML=text;
+ if(!tapping)$('status').innerHTML=text;
 }
 
 function locate(){
@@ -123,14 +271,15 @@ function locate(){
  watch=navigator.geolocation.watchPosition(p=>{
   const c=[p.coords.latitude,p.coords.longitude];me=xy([c[1],c[0]]);acc=p.coords.accuracy;
   meDot.setLatLng(c).addTo(map);meAcc.setLatLng(c).setRadius(acc).addTo(map);
-  if(follow)map.setView(c,Math.max(map.getZoom(),16));update()},
+  if(follow)map.setView(c,Math.max(map.getZoom(),16));
+  if(waiting){waiting=false;makeTour()}else{update();arrived()}},
   e=>{$('status').textContent=e.code===1?'Standort nicht erlaubt. Bitte in den Browser-Einstellungen freigeben.':'Kein GPS-Signal.'},
   {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
  navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});
 }
 map.on('dragstart',()=>{follow=false;$('bMe').classList.remove('on')});
 
-function go(p){target=p;map.closePopup();$('panel').style.display='none';$('bStop').hidden=false;update();
+function go(p){if(tour){tour=null;save();whole.setLatLngs([]);$('tourbar').style.display='none'}target=p;map.closePopup();$('panel').style.display='none';$('bStop').hidden=false;update();
  if(!me){follow=false;map.setView([p.lat,p.lon],16)}}
 function popup(p){const d=document.createElement('div');
  d.innerHTML='<b></b><br><span></span><button>Hinführen</button>';
@@ -149,7 +298,7 @@ function render(){const q=$('q').value.toLowerCase();
 
 $('ok').onclick=()=>$('start').remove();
 $('bMe').onclick=locate;
-$('bList').onclick=()=>{render();$('panel').style.display='flex'};
+$('bList').onclick=()=>{$('plan').style.display='none';render();$('panel').style.display='flex'};
 $('bClose').onclick=()=>$('panel').style.display='none';
 $('q').oninput=render;
 $('bStop').onclick=()=>{target=null;$('bStop').hidden=true;update()};
@@ -188,9 +337,11 @@ Promise.all(['wege.json','punkte.json'].map(u=>fetch(u).then(r=>r.json()))).then
  const main=+Object.keys(size).sort((a,b)=>size[b]-size[a])[0];
  E=E.filter(([a])=>comp[a]===main);
  pts=p;
- for(const x of pts)L.marker([x.lat,x.lon],{icon:L.divIcon({className:'',html:'<div class="dot '+x.kind+'">'+x.id+'</div>',iconSize:[34,34]})})
-  .bindPopup(()=>popup(x)).addTo(map);
- update();
+ for(const x of pts)markers.set(x.id,L.marker([x.lat,x.lon],{icon:L.divIcon({className:'',html:'<div class="dot '+x.kind+'">'+x.id+'</div>',iconSize:[34,34]})})
+  .on('click',()=>{if(tapping){pick.has(x.id)?pick.delete(x.id):pick.add(x.id);mark()}
+    else L.popup({offset:[0,-12]}).setLatLng([x.lat,x.lon]).setContent(popup(x)).openOn(map)}).addTo(map));
+  const saved=JSON.parse(localStorage.getItem('tour')||'null');
+ if(saved&&Array.isArray(saved.ids)){saved.ids=saved.ids.filter(byId);tour=saved;drawWhole();setTarget()}else update();
 });
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
