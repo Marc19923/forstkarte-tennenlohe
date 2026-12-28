@@ -271,15 +271,20 @@ function update(){
  if(!tapping)$('status').innerHTML=text;
 }
 
+const onMap=()=>me&&me[0]>=11.016*KX&&me[0]<=11.114*KX&&me[1]>=49.524*KY&&me[1]<=49.592*KY;
+let outside=false;
+function center(){ // außerhalb der Karte nicht wegspringen, sondern die ganze Karte zeigen
+ if(onMap()){outside=false;map.setView(ll(me),Math.max(map.getZoom(),16))}
+ else if(!outside){outside=true;map.fitBounds(B)}}
 function locate(){
  follow=true;$('bMe').classList.add('on');
- if(watch!==null){if(me)map.setView(ll(me),Math.max(map.getZoom(),16));return}
+ if(watch!==null){outside=false;if(me)center();return}
  if(!navigator.geolocation||!isSecureContext){$('status').textContent='Standort geht nur über eine https-Adresse.';return}
  $('status').textContent='Suche GPS …';
  watch=navigator.geolocation.watchPosition(p=>{
   const c=[p.coords.latitude,p.coords.longitude];me=xy([c[1],c[0]]);acc=p.coords.accuracy;
   meDot.setLatLng(c).addTo(map);meAcc.setLatLng(c).setRadius(acc).addTo(map);
-  if(follow)map.setView(c,Math.max(map.getZoom(),16));
+  if(follow)center();
   if(waiting){waiting=false;makeTour()}else{update();arrived()}},
   e=>{$('status').textContent=e.code===1?'Standort nicht erlaubt. Bitte in den Browser-Einstellungen freigeben.':'Kein GPS-Signal.'},
   {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
@@ -314,7 +319,7 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;con
 addEventListener('appinstalled',()=>{const b=$('bInst');if(b){b.hidden=true;$('instHint').hidden=false;$('instHint').textContent='✓ Installiert. Das Symbol „Forstkarte“ liegt jetzt auf dem Gerät.'}});
 $('bInst').onclick=()=>{if(installEvent){installEvent.prompt();installEvent=null}};
 $('ok').onclick=()=>{$('start').remove();
- if(installed){locate();$('bOff').click()}}; // als App: Standort und Offline-Karte von selbst
+ if(installed)$('bOff').click()}; // als App: Offline-Karte von selbst, Standort erst über „Ich“
 $('bMe').onclick=locate;
 $('bList').onclick=()=>{$('plan').style.display='none';render();$('panel').style.display='flex'};
 $('bClose').onclick=()=>$('panel').style.display='none';
