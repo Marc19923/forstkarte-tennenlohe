@@ -68,7 +68,7 @@ button.on{background:#1565c0;color:#fff}
 </div><footer><button id="bCancel">Schließen</button><button id="bMake" class="on">Route erstellen</button></footer></div>
 <div id="tourbar" class="box"><button id="bDone">✓ Gesehen</button><button id="bSkip">⏭ Überspringen</button><button id="bEnd">✕ Route beenden</button></div>
 <div id="tapbar" class="box"><button id="bTapGo" class="on">▶ Route erstellen</button><button id="bTapStop">✕ Abbrechen</button></div>
-<div id="start"><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><button id="ok" class="on">Verstanden</button></div></div>
+<div id="start"><div><h2>Lebensgefahr: Blindgänger</h2><p>Bleib auf den ausgeschilderten Schotter- und Asphaltwegen. Die Schilder vor Ort gelten vor dieser Karte. Nichts anfassen, nichts ausgraben, keine Zäune übersteigen.</p><p>Die App führt dich nur über Wege bis zum nächsten Punkt am Ziel. Die lila V-Stellen sind unbelegte Vermutungen.</p><p id="instHint" hidden></p><button id="bInst" class="on" hidden style="width:100%;margin-bottom:8px">📲 Auf den Startbildschirm legen</button><button id="ok" class="on">Verstanden</button></div></div>
 <script src="vendor/leaflet.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -304,7 +304,17 @@ function render(){const q=$('q').value.toLowerCase();
   c.onclick=e=>{e.stopPropagation();c.checked?done.add(p.id):done.delete(p.id);localStorage.setItem('done',JSON.stringify([...done]))};
   r.onclick=()=>go(p);return r}))}
 
-$('ok').onclick=()=>$('start').remove();
+const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let installEvent=null;
+if(!installed){$('instHint').hidden=false;
+ $('instHint').textContent=/iPad|iPhone|Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1
+  ?'Symbol anlegen: in Safari auf „Teilen“, dann „Zum Home-Bildschirm“.'
+  :'Symbol anlegen: im Browser-Menü (⋮ oder ≡) „Zum Startbildschirm hinzufügen“ oder „App installieren“.'}
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;const b=$('bInst');if(b){b.hidden=false;$('instHint').hidden=true}});
+addEventListener('appinstalled',()=>{const b=$('bInst');if(b){b.hidden=true;$('instHint').hidden=false;$('instHint').textContent='✓ Installiert. Das Symbol „Forstkarte“ liegt jetzt auf dem Gerät.'}});
+$('bInst').onclick=()=>{if(installEvent){installEvent.prompt();installEvent=null}};
+$('ok').onclick=()=>{$('start').remove();
+ if(installed){locate();$('bOff').click()}}; // als App: Standort und Offline-Karte von selbst
 $('bMe').onclick=locate;
 $('bList').onclick=()=>{$('plan').style.display='none';render();$('panel').style.display='flex'};
 $('bClose').onclick=()=>$('panel').style.display='none';
